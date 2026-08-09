@@ -1,4 +1,4 @@
-package app.mediamash.android.ui.phone
+﻿package app.mediamash.android.ui.phone
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -52,7 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier.Modifier
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -484,7 +484,7 @@ private fun SettingsScreen(app: MediaMashApp, session: SessionState) {
             colors = ButtonDefaults.buttonColors(containerColor = MmRed),
         ) { Text("Save server") }
         Spacer(Modifier.height(24.dp))
-        Text("Signed in as ${session.users.find { it.id == session.activeUserId }?.name ?: "—"}", color = MmMuted)
+        Text("Signed in as ${session.users.find { it.id == session.activeUserId }?.name ?: "â€”"}", color = MmMuted)
         TextButton(onClick = { scope.launch { app.container.sessionRepository.selectProfile(null) } }) {
             Text("Switch profile", color = MmRed)
         }
@@ -501,7 +501,7 @@ private fun MovieDetailsScreen(app: MediaMashApp, id: String) {
         runCatching { app.container.catalogRepository.movie(id) }
             .onSuccess { details = it }
             .onFailure {
-                // Series ids may land here from home rails — try series and show basic play via episode later.
+                // Series ids may land here from home rails â€” try series and show basic play via episode later.
                 error = it.message
             }
     }
@@ -529,8 +529,8 @@ private fun MovieDetailsScreen(app: MediaMashApp, id: String) {
                     Column(Modifier.padding(16.dp)) {
                         Text(d.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            listOfNotNull(d.year?.toString(), d.runtime?.let { "${it}m" }, d.rating?.let { "★ ${"%.1f".format(it)}" })
-                                .joinToString(" · "),
+                            listOfNotNull(d.year?.toString(), d.runtime?.let { "${it}m" }, d.rating?.let { "â˜… ${"%.1f".format(it)}" })
+                                .joinToString(" Â· "),
                             color = MmMuted,
                             modifier = Modifier.padding(top = 6.dp),
                         )

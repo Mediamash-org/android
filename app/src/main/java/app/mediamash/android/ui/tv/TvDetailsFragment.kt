@@ -88,13 +88,14 @@ class TvDetailsFragment : DetailsSupportFragment() {
         recommendations: List<MediaSummary>,
         onPlay: () -> Unit,
     ) {
+        val detailsPresenter = FullWidthDetailsOverviewRowPresenter(DetailsDescriptionPresenter()).apply {
+            backgroundColor = ContextCompat.getColor(requireContext(), R.color.mm_surface)
+            setOnActionClickedListener { action ->
+                if (action.id == 1L) onPlay()
+            }
+        }
         val selector = ClassPresenterSelector().apply {
-            addClassPresenter(
-                DetailsOverviewRow::class.java,
-                FullWidthDetailsOverviewRowPresenter(DetailsDescriptionPresenter()).apply {
-                    backgroundColor = ContextCompat.getColor(requireContext(), R.color.mm_surface)
-                },
-            )
+            addClassPresenter(DetailsOverviewRow::class.java, detailsPresenter)
             addClassPresenter(ListRow::class.java, ListRowPresenter())
         }
         val rowsAdapter = ArrayObjectAdapter(selector)
@@ -116,10 +117,6 @@ class TvDetailsFragment : DetailsSupportFragment() {
                     list,
                 ),
             )
-        }
-
-        onActionClickedListener = androidx.leanback.widget.OnActionClickedListener { action ->
-            if (action.id == 1L) onPlay()
         }
 
         lifecycleScope.launch {
