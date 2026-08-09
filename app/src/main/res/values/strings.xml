@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MediaMash</string>
+    <string name="browse_title">MediaMash</string>
+    <string name="error_fragment_message">Something went wrong</string>
+    <string name="dismiss_error">Dismiss</string>
+    <string name="play">Play</string>
+    <string name="settings">Settings</string>
+</resources>

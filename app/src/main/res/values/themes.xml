@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MediaMash" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/mm_black</item>
+        <item name="android:navigationBarColor">@color/mm_black</item>
+        <item name="android:windowBackground">@color/mm_black</item>
+        <item name="colorPrimary">@color/mm_red</item>
+        <item name="colorAccent">@color/mm_red</item>
+    </style>
+
+    <style name="Theme.MediaMash.Leanback" parent="Theme.Leanback">
+        <item name="android:windowBackground">@color/mm_black</item>
+        <item name="defaultBrandColor">@color/mm_red</item>
+        <item name="defaultBrandColorDark">@color/mm_red</item>
+    </style>
+
+    <style name="Theme.MediaMash.Player" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@color/mm_black</item>
+    </style>
+</resources>

@@ -1,0 +1,18 @@
+# MediaMash Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+.cxx/
+*.log
+keystore.properties
+*.jks
+*.keystore

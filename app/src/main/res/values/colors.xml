@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mm_red">#E50914</color>
+    <color name="mm_black">#0B0B0B</color>
+    <color name="mm_surface">#141414</color>
+    <color name="mm_muted">#B3B3B3</color>
+    <color name="white">#FFFFFF</color>
+</resources>
