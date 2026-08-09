@@ -3,13 +3,20 @@ package app.mediamash.android.player
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
-import android.widget.Button
+import android.view.WindowManager
+import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -42,17 +49,31 @@ class PlayerActivity : AppCompatActivity() {
     private var activeSubtitleId: String = "off"
     private var preferredSubtitle: String = "auto"
     private var appliedPreferredSub = false
+    private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
 
-    private lateinit var btnQuality: Button
-    private lateinit var btnAudio: Button
-    private lateinit var btnSubs: Button
-    private lateinit var trackBar: LinearLayout
+    private lateinit var playerView: PlayerView
+    private lateinit var chrome: View
+    private lateinit var btnQuality: TextView
+    private lateinit var btnAudio: TextView
+    private lateinit var btnSubs: TextView
+    private lateinit var btnAspect: TextView
+    private lateinit var btnAspectChip: TextView
+    private lateinit var trackBarScroll: HorizontalScrollView
     private lateinit var overlay: LinearLayout
     private lateinit var loadingText: TextView
+    private lateinit var titleText: TextView
+    private lateinit var metaText: TextView
+    private lateinit var resizeOsd: TextView
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val hideOsd = Runnable { resizeOsd.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_player)
+        enterImmersive()
 
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val kind = intent.getStringExtra(EXTRA_KIND) ?: KIND_MOVIE
@@ -61,15 +82,30 @@ class PlayerActivity : AppCompatActivity() {
         val episode = intent.getIntExtra(EXTRA_EPISODE, 1)
         val streamPath = intent.getStringExtra(EXTRA_STREAM_PATH)
 
-        val playerView = findViewById<PlayerView>(R.id.player_view)
+        playerView = findViewById(R.id.player_view)
+        chrome = findViewById(R.id.chrome)
         overlay = findViewById(R.id.loading_overlay)
         loadingText = findViewById(R.id.loading_text)
-        trackBar = findViewById(R.id.track_bar)
+        trackBarScroll = findViewById(R.id.track_bar_scroll)
         btnQuality = findViewById(R.id.btn_quality)
         btnAudio = findViewById(R.id.btn_audio)
         btnSubs = findViewById(R.id.btn_subs)
-        loadingText.text = "Finding a stream for $title…"
-        trackBar.visibility = View.GONE
+        btnAspect = findViewById(R.id.btn_aspect)
+        btnAspectChip = findViewById(R.id.btn_aspect_chip)
+        titleText = findViewById(R.id.title_text)
+        metaText = findViewById(R.id.subtitle_meta)
+        resizeOsd = findViewById(R.id.resize_osd)
+
+        titleText.text = title
+        metaText.text = when (kind) {
+            KIND_EPISODE -> "S${season} · E$episode"
+            else -> "Movie"
+        }
+        loadingText.text = getString(R.string.player_finding_stream)
+        trackBarScroll.visibility = View.GONE
+        chrome.visibility = View.GONE
+
+        findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
 
         val selector = DefaultTrackSelector(this).also { trackSelector = it }
         val exo = ExoPlayer.Builder(this)
@@ -80,6 +116,16 @@ class PlayerActivity : AppCompatActivity() {
                 playerView.player = it
             }
 
+        resizeMode.applyTo(playerView)
+
+        playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                val show = visibility == View.VISIBLE && overlay.visibility != View.VISIBLE
+                chrome.visibility = if (show) View.VISIBLE else View.GONE
+                if (show) enterImmersive()
+            },
+        )
+
         exo.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 refreshExoTrackMenus(tracks)
@@ -89,6 +135,16 @@ class PlayerActivity : AppCompatActivity() {
         btnQuality.setOnClickListener { showQualityPicker() }
         btnAudio.setOnClickListener { showAudioPicker() }
         btnSubs.setOnClickListener { showSubtitlePicker() }
+        // Tap cycles like VLC; long-press opens full list
+        val cycleAspect = View.OnClickListener { cycleResizeMode() }
+        val pickAspect = View.OnLongClickListener {
+            showAspectPicker()
+            true
+        }
+        btnAspect.setOnClickListener(cycleAspect)
+        btnAspect.setOnLongClickListener(pickAspect)
+        btnAspectChip.setOnClickListener(cycleAspect)
+        btnAspectChip.setOnLongClickListener(pickAspect)
 
         val app = application as MediaMashApp
         preferredSubtitle = app.container.sessionState.value.preferences.preferredSubtitle
@@ -113,7 +169,9 @@ class PlayerActivity : AppCompatActivity() {
                 activeSubtitleId = "off"
                 sourceIndex = 0
                 overlay.visibility = View.GONE
-                trackBar.visibility = View.VISIBLE
+                trackBarScroll.visibility = View.VISIBLE
+                chrome.visibility = View.VISIBLE
+                playerView.showController()
                 updateButtonLabels()
                 playCurrentSource(resume = false)
             } catch (e: Exception) {
@@ -121,6 +179,46 @@ class PlayerActivity : AppCompatActivity() {
                 finish()
             }
         }
+    }
+
+    private fun enterImmersive() {
+        WindowInsetsControllerCompat(window, window.decorView).let { c ->
+            c.hide(WindowInsetsCompat.Type.systemBars())
+            c.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun cycleResizeMode() {
+        resizeMode = resizeMode.next()
+        applyResizeMode(showOsd = true)
+    }
+
+    private fun applyResizeMode(showOsd: Boolean) {
+        resizeMode.applyTo(playerView)
+        btnAspect.text = resizeMode.labelRes
+        btnAspectChip.text = "Aspect · ${resizeMode.labelRes}"
+        if (showOsd) {
+            resizeOsd.text = getString(R.string.resize_toast, resizeMode.menuLabel)
+            resizeOsd.visibility = View.VISIBLE
+            uiHandler.removeCallbacks(hideOsd)
+            uiHandler.postDelayed(hideOsd, 1400)
+        }
+    }
+
+    private fun showAspectPicker() {
+        val modes = VideoResizeMode.entries
+        val labels = modes.map {
+            val mark = if (it == resizeMode) "✓ " else ""
+            mark + it.menuLabel
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.player_aspect_title)
+            .setItems(labels) { _, which ->
+                resizeMode = modes[which]
+                applyResizeMode(showOsd = true)
+            }
+            .show()
     }
 
     private fun capturePlayback() {
@@ -139,8 +237,7 @@ class PlayerActivity : AppCompatActivity() {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
-        // Attach external API subtitles as side-loaded tracks (VTT preferred).
-        val subtitleConfigs = apiSubtitles.mapNotNull { sub ->
+        val subtitleConfigs = apiSubtitles.map { sub ->
             val mime = when {
                 sub.format.equals("vtt", true) || sub.url.contains(".vtt", true) -> MimeTypes.TEXT_VTT
                 sub.format.equals("srt", true) || sub.url.contains(".srt", true) -> MimeTypes.APPLICATION_SUBRIP
@@ -196,7 +293,6 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        // Prefer in-stream HLS audio when available; else keep source-level options.
         audioOptions = if (exoAudio.size > 1) exoAudio else collectSourceAudioOptions(sources).ifEmpty { exoAudio }
         if (activeAudioId == null || audioOptions.none { it.id == activeAudioId }) {
             activeAudioId = audioOptions.firstOrNull()?.id
@@ -311,19 +407,34 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun updateButtonLabels() {
         val src = sources.getOrNull(sourceIndex)
-        btnQuality.text = src?.let { sourceMenuLabel(it, sourceIndex) } ?: "Quality"
-        btnQuality.isEnabled = sources.size > 1
+        btnQuality.text = src?.let { sourceMenuLabel(it, sourceIndex) } ?: getString(R.string.player_quality)
+        btnQuality.alpha = if (sources.size > 1) 1f else 0.45f
+        btnQuality.isEnabled = sources.isNotEmpty()
 
         val audio = audioOptions.find { it.id == activeAudioId }
-        btnAudio.text = audio?.label?.let { "Audio · $it" } ?: "Audio"
-        btnAudio.isEnabled = audioOptions.size > 1
+        btnAudio.text = audio?.label?.let { "Audio · $it" } ?: getString(R.string.player_audio)
+        btnAudio.alpha = if (audioOptions.size > 1) 1f else 0.45f
+        btnAudio.isEnabled = audioOptions.isNotEmpty()
 
         val sub = subtitleOptions.find { it.id == activeSubtitleId }
         btnSubs.text = when {
             sub == null || sub.id == "off" -> "Subs · Off"
             else -> "Subs · ${sub.label}"
         }
-        btnSubs.isEnabled = subtitleOptions.size > 1
+        btnSubs.alpha = if (subtitleOptions.size > 1) 1f else 0.45f
+        btnSubs.isEnabled = subtitleOptions.isNotEmpty()
+
+        btnAspect.text = resizeMode.labelRes
+        btnAspectChip.text = "Aspect · ${resizeMode.labelRes}"
+
+        metaText.text = buildString {
+            when (intent.getStringExtra(EXTRA_KIND)) {
+                KIND_EPISODE -> append("S${intent.getIntExtra(EXTRA_SEASON, 1)} · E${intent.getIntExtra(EXTRA_EPISODE, 1)}")
+                else -> append("Movie")
+            }
+            src?.quality?.takeIf { it.isNotBlank() }?.let { append("  ·  $it") }
+            src?.provider?.name?.let { append("  ·  $it") }
+        }
     }
 
     private fun showQualityPicker() {
@@ -363,12 +474,18 @@ class PlayerActivity : AppCompatActivity() {
             .show()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterImmersive()
+    }
+
     override fun onStop() {
         super.onStop()
         player?.playWhenReady = false
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacks(hideOsd)
         player?.release()
         player = null
         trackSelector = null
