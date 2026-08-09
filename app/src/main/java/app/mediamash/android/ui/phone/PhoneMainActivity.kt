@@ -864,9 +864,9 @@ private fun MovieDetailsScreen(
                         meta = listOfNotNull(
                             d.year?.toString(),
                             d.runtime?.let { "${it}m" },
-                            d.rating?.let { "? ${"%.1f".format(it)}" },
-                            d.genres?.take(3)?.joinToString(" ? "),
-                        ).joinToString(" ? "),
+                            d.rating?.let { "\u2605 ${"%.1f".format(it)}" },
+                            d.genres?.take(3)?.joinToString(" \u00B7 "),
+                        ).joinToString(" \u00B7 "),
                         description = d.description.orEmpty(),
                         playLabel = "Play",
                         onPlay = {
@@ -948,9 +948,9 @@ private fun SeriesDetailsScreen(
                         meta = listOfNotNull(
                             d.year?.toString(),
                             d.numberOfSeasons.takeIf { it > 0 }?.let { "$it seasons" },
-                            d.rating?.let { "? ${"%.1f".format(it)}" },
-                            d.genres?.take(3)?.joinToString(" ? "),
-                        ).joinToString(" ? "),
+                            d.rating?.let { "\u2605 ${"%.1f".format(it)}" },
+                            d.genres?.take(3)?.joinToString(" \u00B7 "),
+                        ).joinToString(" \u00B7 "),
                         description = d.description.orEmpty(),
                         playLabel = firstEp?.let { "Play S${it.seasonNumber}E${it.episodeNumber}" } ?: "Play",
                         onPlay = {
@@ -961,7 +961,7 @@ private fun SeriesDetailsScreen(
                                     d.id,
                                     ep.seasonNumber,
                                     ep.episodeNumber,
-                                    "${d.title} ? S${ep.seasonNumber}E${ep.episodeNumber}",
+                                    "${d.title} \u00B7 S${ep.seasonNumber}E${ep.episodeNumber}",
                                     ep.streamPath,
                                     poster = d.poster,
                                     backdrop = d.backdrop ?: ep.thumbnail,
@@ -1012,7 +1012,7 @@ private fun SeriesDetailsScreen(
                                     d.id,
                                     ep.seasonNumber,
                                     ep.episodeNumber,
-                                    "${d.title} ? S${ep.seasonNumber}E${ep.episodeNumber}",
+                                    "${d.title} \u00B7 S${ep.seasonNumber}E${ep.episodeNumber}",
                                     ep.streamPath,
                                     poster = d.poster,
                                     backdrop = d.backdrop ?: ep.thumbnail,
@@ -1169,7 +1169,7 @@ private fun EpisodeRow(ep: EpisodeSummary, onPlay: () -> Unit) {
             val meta = listOfNotNull(
                 ep.runtime?.let { "${it}m" },
                 ep.airDate,
-            ).joinToString(" ? ")
+            ).joinToString(" \u00B7 ")
             if (meta.isNotBlank()) {
                 Text(meta, color = MmMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -1317,7 +1317,7 @@ private fun ContinueWatchingCard(
         )
         val subtitle = when {
             item.season != null && item.episode != null ->
-                "S${item.season}E${item.episode} ? ${formatWatchTime(item.positionMs)}"
+                "S${item.season}E${item.episode} \u00B7 ${formatWatchTime(item.positionMs)}"
             else -> formatWatchTime(item.positionMs)
         }
         Text(subtitle, color = MmMuted, fontSize = 11.sp)
@@ -1390,10 +1390,10 @@ private fun friendlyConnectError(error: Throwable, typedUrl: String): String {
     val detail = error.message.orEmpty()
     val hint = buildString {
         append("Could not reach the server")
-        if (typedUrl.isNotBlank()) append(" at ?$typedUrl?")
+        if (typedUrl.isNotBlank()) append(" at \"$typedUrl\"")
         append('.')
         if (detail.contains("10.0.2.2", ignoreCase = true)) {
-            append(" The app was still using the emulator default ? try again with this build.")
+            append(" The app was still using the emulator default - try again with this build.")
         }
         if (!typedUrl.contains("://") && typedUrl.isNotBlank()) {
             append(" Tip: include http:// (example http://192.168.50.2:3000).")
