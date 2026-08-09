@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
-import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,11 +25,15 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TimeBar
 import app.mediamash.android.MediaMashApp
 import app.mediamash.android.R
 import app.mediamash.android.data.StreamSource
 import app.mediamash.android.data.StreamSubtitle
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 
 class PlayerActivity : AppCompatActivity() {
@@ -53,20 +56,31 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var chrome: View
+    private lateinit var bottomControls: View
     private lateinit var btnQuality: TextView
     private lateinit var btnAudio: TextView
     private lateinit var btnSubs: TextView
     private lateinit var btnAspect: TextView
     private lateinit var btnAspectChip: TextView
-    private lateinit var trackBarScroll: HorizontalScrollView
     private lateinit var overlay: LinearLayout
     private lateinit var loadingText: TextView
     private lateinit var titleText: TextView
     private lateinit var metaText: TextView
     private lateinit var resizeOsd: TextView
+    private lateinit var timeBar: DefaultTimeBar
+    private lateinit var positionText: TextView
+    private lateinit var durationText: TextView
+
+    private var scrubbing = false
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideOsd = Runnable { resizeOsd.visibility = View.GONE }
+    private val tickProgress = object : Runnable {
+        override fun run() {
+            updateTimeline()
+            uiHandler.postDelayed(this, 250)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,9 +98,9 @@ class PlayerActivity : AppCompatActivity() {
 
         playerView = findViewById(R.id.player_view)
         chrome = findViewById(R.id.chrome)
+        bottomControls = findViewById(R.id.bottom_controls)
         overlay = findViewById(R.id.loading_overlay)
         loadingText = findViewById(R.id.loading_text)
-        trackBarScroll = findViewById(R.id.track_bar_scroll)
         btnQuality = findViewById(R.id.btn_quality)
         btnAudio = findViewById(R.id.btn_audio)
         btnSubs = findViewById(R.id.btn_subs)
@@ -95,6 +109,9 @@ class PlayerActivity : AppCompatActivity() {
         titleText = findViewById(R.id.title_text)
         metaText = findViewById(R.id.subtitle_meta)
         resizeOsd = findViewById(R.id.resize_osd)
+        timeBar = findViewById(R.id.time_bar)
+        positionText = findViewById(R.id.position_text)
+        durationText = findViewById(R.id.duration_text)
 
         titleText.text = title
         metaText.text = when (kind) {
@@ -102,7 +119,7 @@ class PlayerActivity : AppCompatActivity() {
             else -> "Movie"
         }
         loadingText.text = getString(R.string.player_finding_stream)
-        trackBarScroll.visibility = View.GONE
+        bottomControls.visibility = View.GONE
         chrome.visibility = View.GONE
 
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
@@ -117,18 +134,52 @@ class PlayerActivity : AppCompatActivity() {
             }
 
         resizeMode.applyTo(playerView)
+        playerView.post { hideStockTimeline() }
 
         playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
                 val show = visibility == View.VISIBLE && overlay.visibility != View.VISIBLE
                 chrome.visibility = if (show) View.VISIBLE else View.GONE
-                if (show) enterImmersive()
+                if (show) {
+                    hideStockTimeline()
+                    enterImmersive()
+                }
             },
         )
+
+        timeBar.addListener(object : TimeBar.OnScrubListener {
+            override fun onScrubStart(timeBar: TimeBar, position: Long) {
+                scrubbing = true
+                playerView.showController()
+                positionText.text = formatTime(position)
+            }
+
+            override fun onScrubMove(timeBar: TimeBar, position: Long) {
+                positionText.text = formatTime(position)
+            }
+
+            override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) {
+                scrubbing = false
+                if (!canceled) player?.seekTo(position)
+                playerView.showController()
+            }
+        })
 
         exo.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 refreshExoTrackMenus(tracks)
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_TIMELINE_CHANGED,
+                    )
+                ) {
+                    updateTimeline()
+                }
             }
         })
 
@@ -169,15 +220,54 @@ class PlayerActivity : AppCompatActivity() {
                 activeSubtitleId = "off"
                 sourceIndex = 0
                 overlay.visibility = View.GONE
-                trackBarScroll.visibility = View.VISIBLE
+                bottomControls.visibility = View.VISIBLE
                 chrome.visibility = View.VISIBLE
                 playerView.showController()
+                hideStockTimeline()
                 updateButtonLabels()
                 playCurrentSource(resume = false)
+                uiHandler.post(tickProgress)
             } catch (e: Exception) {
                 Toast.makeText(this@PlayerActivity, e.message ?: "Playback failed", Toast.LENGTH_LONG).show()
                 finish()
             }
+        }
+    }
+
+    private fun hideStockTimeline() {
+        listOf(
+            androidx.media3.ui.R.id.exo_bottom_bar,
+            androidx.media3.ui.R.id.exo_progress,
+            androidx.media3.ui.R.id.exo_progress_placeholder,
+            androidx.media3.ui.R.id.exo_minimal_controls,
+        ).forEach { id ->
+            playerView.findViewById<View>(id)?.visibility = View.GONE
+        }
+    }
+
+    private fun updateTimeline() {
+        if (scrubbing) return
+        val exo = player ?: return
+        val duration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        val position = exo.currentPosition.coerceAtLeast(0L)
+        val buffered = exo.bufferedPosition.coerceAtLeast(0L)
+        timeBar.setDuration(duration)
+        timeBar.setPosition(position)
+        timeBar.setBufferedPosition(buffered)
+        positionText.text = formatTime(position)
+        durationText.text = formatTime(duration)
+    }
+
+    private fun formatTime(ms: Long): String {
+        if (ms <= 0L) return "0:00"
+        val totalSec = TimeUnit.MILLISECONDS.toSeconds(ms)
+        val hours = totalSec / 3600
+        val minutes = (totalSec % 3600) / 60
+        val seconds = totalSec % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", minutes, seconds)
         }
     }
 
@@ -486,6 +576,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacks(hideOsd)
+        uiHandler.removeCallbacks(tickProgress)
         player?.release()
         player = null
         trackSelector = null

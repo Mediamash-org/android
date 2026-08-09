@@ -12,12 +12,12 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:keepScreenOn="true"
+        app:animation_enabled="true"
         app:show_buffering="when_playing"
         app:show_subtitle_button="false"
         app:show_vr_button="false"
         app:use_controller="true" />
 
-    <!-- Custom chrome sits above video; toggles with controller -->
     <FrameLayout
         android:id="@+id/chrome"
         android:layout_width="match_parent"
@@ -25,15 +25,19 @@
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="120dp"
+            android:layout_height="140dp"
             android:layout_gravity="top"
-            android:background="@drawable/bg_player_top_scrim" />
+            android:background="@drawable/bg_player_top_scrim"
+            android:clickable="false"
+            android:focusable="false" />
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="200dp"
+            android:layout_height="260dp"
             android:layout_gravity="bottom"
-            android:background="@drawable/bg_player_bottom_scrim" />
+            android:background="@drawable/bg_player_bottom_scrim"
+            android:clickable="false"
+            android:focusable="false" />
 
         <LinearLayout
             android:id="@+id/top_bar"
@@ -54,8 +58,7 @@
                 android:contentDescription="@string/player_back"
                 android:padding="10dp"
                 android:scaleType="centerInside"
-                android:src="@android:drawable/ic_menu_revert"
-                android:tint="@color/white" />
+                android:src="@drawable/ic_player_back" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -71,7 +74,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/white"
-                    android:textSize="18sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -97,76 +100,131 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <HorizontalScrollView
-            android:id="@+id/track_bar_scroll"
+        <!-- Timeline above selectors -->
+        <LinearLayout
+            android:id="@+id/bottom_controls"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
-            android:layout_marginBottom="72dp"
-            android:clipToPadding="false"
-            android:paddingHorizontal="12dp"
-            android:scrollbars="none">
+            android:orientation="vertical"
+            android:paddingBottom="20dp"
+            android:visibility="gone">
 
             <LinearLayout
-                android:id="@+id/track_bar"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingVertical="4dp">
+                android:paddingHorizontal="16dp">
 
                 <TextView
-                    android:id="@+id/btn_quality"
+                    android:id="@+id/position_text"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_player_chip_active"
-                    android:gravity="center"
-                    android:paddingHorizontal="16dp"
-                    android:text="@string/player_quality"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:minWidth="48dp"
+                    android:text="0:00"
                     android:textColor="@color/white"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textSize="12sp" />
+
+                <androidx.media3.ui.DefaultTimeBar
+                    android:id="@+id/time_bar"
+                    android:layout_width="0dp"
+                    android:layout_height="28dp"
+                    android:layout_marginHorizontal="10dp"
+                    android:layout_weight="1"
+                    app:ad_marker_color="#FFFFD54F"
+                    app:bar_height="3dp"
+                    app:buffered_color="#66FFFFFF"
+                    app:played_color="@color/mm_red"
+                    app:scrubber_color="@color/white"
+                    app:scrubber_dragged_size="16dp"
+                    app:scrubber_enabled_size="12dp"
+                    app:touch_target_height="28dp"
+                    app:unplayed_color="#40FFFFFF" />
 
                 <TextView
-                    android:id="@+id/btn_audio"
+                    android:id="@+id/duration_text"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_player_chip"
-                    android:gravity="center"
-                    android:paddingHorizontal="16dp"
-                    android:text="@string/player_audio"
-                    android:textColor="@color/white"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btn_subs"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_player_chip"
-                    android:gravity="center"
-                    android:paddingHorizontal="16dp"
-                    android:text="@string/player_subs"
-                    android:textColor="@color/white"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btn_aspect_chip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:background="@drawable/bg_player_chip"
-                    android:gravity="center"
-                    android:paddingHorizontal="16dp"
-                    android:text="@string/player_aspect"
-                    android:textColor="@color/white"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="end"
+                    android:minWidth="48dp"
+                    android:text="0:00"
+                    android:textColor="@color/mm_muted"
+                    android:textSize="12sp" />
             </LinearLayout>
-        </HorizontalScrollView>
+
+            <HorizontalScrollView
+                android:id="@+id/track_bar_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clipToPadding="false"
+                android:paddingHorizontal="12dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/track_bar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingVertical="2dp">
+
+                    <TextView
+                        android:id="@+id/btn_quality"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_player_chip_active"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="@string/player_quality"
+                        android:textColor="@color/white"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_audio"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_player_chip"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="@string/player_audio"
+                        android:textColor="@color/white"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_subs"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_player_chip"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="@string/player_subs"
+                        android:textColor="@color/white"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_aspect_chip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_player_chip"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="@string/player_aspect"
+                        android:textColor="@color/white"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </HorizontalScrollView>
+        </LinearLayout>
 
         <TextView
             android:id="@+id/resize_osd"
