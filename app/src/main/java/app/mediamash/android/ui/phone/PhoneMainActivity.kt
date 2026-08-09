@@ -1,11 +1,13 @@
-﻿package app.mediamash.android.ui.phone
+package app.mediamash.android.ui.phone
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +50,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,12 +73,18 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.mediamash.android.MediaMashApp
+import app.mediamash.android.data.EpisodeSummary
 import app.mediamash.android.data.HomeResponse
 import app.mediamash.android.data.MediaSummary
 import app.mediamash.android.data.MovieDetails
+import app.mediamash.android.data.SeasonEpisodesResponse
+import app.mediamash.android.data.SeasonSummary
+import app.mediamash.android.data.SeriesDetails
 import app.mediamash.android.player.PlayerActivity
+import app.mediamash.android.session.ContinueWatchingStore
 import app.mediamash.android.session.DEFAULT_BASE_URL
 import app.mediamash.android.session.SessionState
+import app.mediamash.android.session.WatchProgress
 import app.mediamash.android.ui.theme.MediaMashTheme
 import app.mediamash.android.ui.theme.MmBlack
 import app.mediamash.android.ui.theme.MmMuted
@@ -81,6 +92,8 @@ import app.mediamash.android.ui.theme.MmRed
 import app.mediamash.android.ui.theme.MmSurface
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class PhoneMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,120 +139,377 @@ private fun SplashPane() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MmBlack),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF1A0506), MmBlack, Color(0xFF0A0A0A)),
+                ),
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = "MEDIAMASH",
-            color = MmRed,
-            fontSize = 40.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 4.sp,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "MEDIAMASH",
+                color = MmRed,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 5.sp,
+            )
+            Text(
+                "Your private cinema",
+                color = MmMuted,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
     }
 }
 
+private val PROFILE_COLORS = listOf(
+    "#E50914", "#46D369", "#3D8BFD", "#F5C518", "#A855F7", "#F97316", "#14B8A6", "#EC4899",
+)
+
 @Composable
 private fun OnboardingPane(app: MediaMashApp, session: SessionState) {
-    var url by remember { mutableStateOf(session.apiBaseUrl.ifBlank { DEFAULT_BASE_URL }) }
+    var step by remember { mutableIntStateOf(0) }
+    var url by remember {
+        mutableStateOf(
+            session.apiBaseUrl.takeUnless {
+                it.isBlank() || (!session.onboarded && it == DEFAULT_BASE_URL)
+            }.orEmpty(),
+        )
+    }
     var name by remember { mutableStateOf("") }
+    var colorIndex by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MmBlack)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF1A0506), MmBlack)),
+            ),
     ) {
-        Text("Welcome to MediaMash", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Connect to your OMSS backend", color = MmMuted, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("Server URL") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            colors = fieldColors(),
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text("Profile name") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            colors = fieldColors(),
-        )
-        error?.let {
-            Text(it, color = MmRed, modifier = Modifier.padding(top = 8.dp))
-        }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                busy = true
-                error = null
-                scope.launch {
-                    try {
-                        app.container.sessionRepository.setApiBaseUrl(url)
-                        app.container.invalidateApi()
-                        app.container.sessionRepository.addProfile(name.ifBlank { "Me" })
-                    } catch (e: Exception) {
-                        error = e.message
-                    } finally {
-                        busy = false
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 40.dp),
+        ) {
+            Text("MEDIAMASH", color = MmRed, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+            Spacer(Modifier.height(28.dp))
+
+            when (step) {
+                0 -> {
+                    Text("Connect your server", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Point the app at your OMSS backend. You can change this later in Settings.",
+                        color = MmMuted,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 28.dp),
+                    )
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text("Server URL") },
+                        placeholder = { Text("http://192.168.50.2:3000") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        colors = fieldColors(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Text(
+                        "Phone/TV on Wi-Fi: http://YOUR_PC_IP:3000\nAndroid emulator: http://10.0.2.2:3000",
+                        color = MmMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    error?.let {
+                        Text(it, color = MmRed, modifier = Modifier.padding(top = 12.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            if (url.isBlank()) {
+                                error = "Enter a server URL"
+                                return@Button
+                            }
+                            busy = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    val applied = app.container.applyApiBaseUrl(url)
+                                    url = applied
+                                    app.container.catalogRepository.home()
+                                    step = 1
+                                } catch (e: Exception) {
+                                    error = friendlyConnectError(e, url)
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        colors = ButtonDefaults.buttonColors(containerColor = MmRed),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp))
+                        } else {
+                            Text("Continue", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-            },
-            enabled = !busy,
-            colors = ButtonDefaults.buttonColors(containerColor = MmRed),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text("Continue")
+
+                else -> {
+                    Text("Create a profile", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Pick a name and color for who's watching.",
+                        color = MmMuted,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 28.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(96.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .clip(CircleShape)
+                            .background(Color(android.graphics.Color.parseColor(PROFILE_COLORS[colorIndex]))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            name.trim().take(1).ifBlank { "?" }.uppercase(Locale.US),
+                            color = Color.White,
+                            fontSize = 40.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Profile name") },
+                        placeholder = { Text("Alex") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        colors = fieldColors(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text("Color", color = MmMuted, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PROFILE_COLORS.forEachIndexed { index, hex ->
+                            val selected = index == colorIndex
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(android.graphics.Color.parseColor(hex)))
+                                    .border(
+                                        width = if (selected) 3.dp else 0.dp,
+                                        color = Color.White,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { colorIndex = index },
+                            )
+                        }
+                    }
+                    error?.let {
+                        Text(it, color = MmRed, modifier = Modifier.padding(top = 12.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            busy = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    // Temporarily set preferred color by adding then we need color in addProfile
+                                    app.container.sessionRepository.addProfile(
+                                        name = name.ifBlank { "Me" },
+                                        color = PROFILE_COLORS[colorIndex],
+                                    )
+                                } catch (e: Exception) {
+                                    error = e.message
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        colors = ButtonDefaults.buttonColors(containerColor = MmRed),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp))
+                        } else {
+                            Text("Start watching", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    TextButton(
+                        onClick = { step = 0 },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Text("Back", color = MmMuted)
+                    }
+                }
+            }
         }
-        Text(
-            "Emulator tip: use http://10.0.2.2:3000 for a backend on your PC.",
-            color = MmMuted,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(top = 16.dp),
-        )
     }
 }
 
 @Composable
 private fun ProfilePickerPane(app: MediaMashApp, session: SessionState) {
+    var adding by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var colorIndex by remember { mutableIntStateOf(session.users.size % PROFILE_COLORS.size) }
     val scope = rememberCoroutineScope()
-    Column(
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MmBlack)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .background(Brush.verticalGradient(listOf(Color(0xFF1A0506), MmBlack))),
     ) {
-        Text("Who's watching?", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            session.users.forEach { user ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable {
-                        scope.launch { app.container.sessionRepository.selectProfile(user.id) }
-                    },
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(48.dp))
+            Text("Who's watching?", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Choose a profile or create a new one",
+                color = MmMuted,
+                modifier = Modifier.padding(top = 8.dp, bottom = 36.dp),
+            )
+
+            if (!adding) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(Color(android.graphics.Color.parseColor(user.color))),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(user.name.take(1).uppercase(), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    session.users.forEach { user ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable {
+                                scope.launch { app.container.sessionRepository.selectProfile(user.id) }
+                            },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(84.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(android.graphics.Color.parseColor(user.color)))
+                                    .border(2.dp, Color.White.copy(alpha = 0.2f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    user.name.take(1).uppercase(Locale.US),
+                                    color = Color.White,
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Text(
+                                user.name,
+                                color = Color.White,
+                                modifier = Modifier.padding(top = 10.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Text(user.name, color = Color.White, modifier = Modifier.padding(top = 8.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { adding = true },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(84.dp)
+                                .clip(CircleShape)
+                                .background(MmSurface)
+                                .border(2.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("+", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text("Add", color = MmMuted, modifier = Modifier.padding(top = 10.dp))
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(CircleShape)
+                        .background(Color(android.graphics.Color.parseColor(PROFILE_COLORS[colorIndex]))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        name.trim().take(1).ifBlank { "+" }.uppercase(Locale.US),
+                        color = Color.White,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Profile name") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    colors = fieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PROFILE_COLORS.forEachIndexed { index, hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(android.graphics.Color.parseColor(hex)))
+                                .border(
+                                    width = if (index == colorIndex) 3.dp else 0.dp,
+                                    color = Color.White,
+                                    shape = CircleShape,
+                                )
+                                .clickable { colorIndex = index },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            app.container.sessionRepository.addProfile(
+                                name = name.ifBlank { "Profile" },
+                                color = PROFILE_COLORS[colorIndex],
+                            )
+                            adding = false
+                            name = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MmRed),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) {
+                    Text("Create profile", fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { adding = false }) {
+                    Text("Cancel", color = MmMuted)
                 }
             }
         }
@@ -252,7 +522,7 @@ private fun MainShell(app: MediaMashApp, session: SessionState) {
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route.orEmpty()
     val tabs = listOf(Tab.Home, Tab.Movies, Tab.Series, Tab.Search, Tab.Settings)
-    val hideBar = route.startsWith("movie/")
+    val hideBar = route.startsWith("movieDetail/") || route.startsWith("seriesDetail/")
 
     Scaffold(
         containerColor = MmBlack,
@@ -300,36 +570,55 @@ private fun MainShell(app: MediaMashApp, session: SessionState) {
             startDestination = "home",
             modifier = Modifier.padding(padding),
         ) {
-            composable("home") { HomeScreen(app) { id -> nav.navigate("movie/$id") } }
-            composable("movies") { CatalogScreen(app, movies = true) { id, type -> openDetails(nav, id, type) } }
-            composable("series") { CatalogScreen(app, movies = false) { id, type -> openDetails(nav, id, type) } }
+            composable("home") { HomeScreen(app) { id, type -> openDetails(nav, id, type) } }
+            composable("movies") {
+                CatalogScreen(app, movies = true) { id, _ -> openDetails(nav, id, "movie") }
+            }
+            composable("series") {
+                CatalogScreen(app, movies = false) { id, _ -> openDetails(nav, id, "series") }
+            }
             composable("search") { SearchScreen(app) { id, type -> openDetails(nav, id, type) } }
             composable("settings") { SettingsScreen(app, session) }
             composable(
-                "movie/{id}",
+                "movieDetail/{id}",
                 arguments = listOf(navArgument("id") { type = NavType.StringType }),
             ) { entry ->
                 val id = entry.arguments?.getString("id").orEmpty()
-                MovieDetailsScreen(app, id)
+                key(id) {
+                    MovieDetailsScreen(app, id) { sid, type -> openDetails(nav, sid, type) }
+                }
+            }
+            composable(
+                "seriesDetail/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                key(id) {
+                    SeriesDetailsScreen(app, id) { sid, type -> openDetails(nav, sid, type) }
+                }
             }
         }
     }
 }
 
 private fun openDetails(nav: androidx.navigation.NavHostController, id: String, type: String) {
-    if (type == "series") {
-        // First slice: series opens via series details path later; use movie route for movies only.
-        nav.navigate("movie/$id")
+    val cleaned = id.trim()
+    if (cleaned.isEmpty()) return
+    val route = if (type.equals("series", ignoreCase = true) || type.equals("tv", ignoreCase = true)) {
+        "seriesDetail/$cleaned"
     } else {
-        nav.navigate("movie/$id")
+        "movieDetail/$cleaned"
     }
+    nav.navigate(route)
 }
 
 @Composable
-private fun HomeScreen(app: MediaMashApp, onOpenMovie: (String) -> Unit) {
+private fun HomeScreen(app: MediaMashApp, onOpen: (String, String) -> Unit) {
     var data by remember { mutableStateOf<HomeResponse?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
+    val continueWatching by app.container.continueWatching.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(app.container.sessionState.value.apiBaseUrl) {
         loading = true
@@ -348,10 +637,59 @@ private fun HomeScreen(app: MediaMashApp, onOpenMovie: (String) -> Unit) {
             LazyColumn(modifier = Modifier.fillMaxSize().background(MmBlack)) {
                 item {
                     HeroBanner(home.hero) {
-                        home.hero?.let { if (it.type == "movie") onOpenMovie(it.id) }
+                        home.hero?.let { onOpen(it.id, it.type) }
                     }
                 }
-                items(home.sections) { section ->
+                if (continueWatching.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Continue Watching",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(continueWatching, key = { ContinueWatchingStore.progressKey(it) }) { item ->
+                                ContinueWatchingCard(
+                                    item = item,
+                                    onClick = {
+                                        if (item.type == "series") {
+                                            context.startActivity(
+                                                PlayerActivity.episodeIntent(
+                                                    context,
+                                                    item.id,
+                                                    item.season ?: 1,
+                                                    item.episode ?: 1,
+                                                    item.title,
+                                                    poster = item.poster,
+                                                    backdrop = item.backdrop,
+                                                    startPositionMs = item.positionMs,
+                                                ),
+                                            )
+                                        } else {
+                                            context.startActivity(
+                                                PlayerActivity.movieIntent(
+                                                    context,
+                                                    item.id,
+                                                    item.title,
+                                                    poster = item.poster,
+                                                    backdrop = item.backdrop,
+                                                    startPositionMs = item.positionMs,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onOpenDetails = { onOpen(item.id, item.type) },
+                                )
+                            }
+                        }
+                    }
+                }
+                items(home.sections, key = { it.id }) { section ->
                     Text(
                         section.title,
                         color = Color.White,
@@ -363,11 +701,8 @@ private fun HomeScreen(app: MediaMashApp, onOpenMovie: (String) -> Unit) {
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(section.items) { item ->
-                            PosterCard(item) {
-                                if (item.type == "movie") onOpenMovie(item.id)
-                                else onOpenMovie(item.id)
-                            }
+                        items(section.items, key = { "${it.type}:${it.id}" }) { item ->
+                            PosterCard(item) { onOpen(item.id, item.type) }
                         }
                     }
                 }
@@ -410,11 +745,15 @@ private fun CatalogScreen(
                 )
                 Spacer(Modifier.height(16.dp))
             }
-            items(items.chunked(3)) { row ->
+            items(items.chunked(3), key = { row -> row.joinToString("|") { it.id } }) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                     row.forEach { item ->
-                        Box(modifier = Modifier.weight(1f)) {
-                            PosterCard(item, modifier = Modifier.fillMaxWidth()) { onOpen(item.id, item.type) }
+                        key(item.id) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                PosterCard(item, modifier = Modifier.fillMaxWidth()) {
+                                    onOpen(item.id, if (movies) "movie" else "series")
+                                }
+                            }
                         }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -477,14 +816,17 @@ private fun SettingsScreen(app: MediaMashApp, session: SessionState) {
         Button(
             onClick = {
                 scope.launch {
-                    app.container.sessionRepository.setApiBaseUrl(url)
-                    app.container.invalidateApi()
+                    runCatching {
+                        val applied = app.container.applyApiBaseUrl(url)
+                        url = applied
+                        app.container.catalogRepository.home()
+                    }
                 }
             },
             colors = ButtonDefaults.buttonColors(containerColor = MmRed),
         ) { Text("Save server") }
         Spacer(Modifier.height(24.dp))
-        Text("Signed in as ${session.users.find { it.id == session.activeUserId }?.name ?: "â€”"}", color = MmMuted)
+        Text("Signed in as ${session.users.find { it.id == session.activeUserId }?.name ?: "?"}", color = MmMuted)
         TextButton(onClick = { scope.launch { app.container.sessionRepository.selectProfile(null) } }) {
             Text("Switch profile", color = MmRed)
         }
@@ -492,18 +834,21 @@ private fun SettingsScreen(app: MediaMashApp, session: SessionState) {
 }
 
 @Composable
-private fun MovieDetailsScreen(app: MediaMashApp, id: String) {
+private fun MovieDetailsScreen(
+    app: MediaMashApp,
+    id: String,
+    onOpenSimilar: (String, String) -> Unit,
+) {
     var details by remember { mutableStateOf<MovieDetails?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(id) {
+        details = null
+        error = null
         runCatching { app.container.catalogRepository.movie(id) }
             .onSuccess { details = it }
-            .onFailure {
-                // Series ids may land here from home rails â€” try series and show basic play via episode later.
-                error = it.message
-            }
+            .onFailure { error = it.message }
     }
 
     when {
@@ -513,42 +858,360 @@ private fun MovieDetailsScreen(app: MediaMashApp, id: String) {
             val d = details!!
             LazyColumn(modifier = Modifier.fillMaxSize().background(MmBlack)) {
                 item {
-                    Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
-                        AsyncImage(
-                            model = d.backdrop ?: d.poster,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, MmBlack))),
+                    DetailsHero(
+                        title = d.title,
+                        imageUrl = d.backdrop ?: d.poster,
+                        meta = listOfNotNull(
+                            d.year?.toString(),
+                            d.runtime?.let { "${it}m" },
+                            d.rating?.let { "? ${"%.1f".format(it)}" },
+                            d.genres?.take(3)?.joinToString(" ? "),
+                        ).joinToString(" ? "),
+                        description = d.description.orEmpty(),
+                        playLabel = "Play",
+                        onPlay = {
+                            context.startActivity(
+                                PlayerActivity.movieIntent(
+                                    context,
+                                    d.id,
+                                    d.title,
+                                    poster = d.poster,
+                                    backdrop = d.backdrop,
+                                ),
+                            )
+                        },
+                    )
+                }
+                if (d.recommendations.isNotEmpty()) {
+                    item {
+                        SimilarContentRow(
+                            items = d.recommendations,
+                            onOpen = onOpenSimilar,
                         )
                     }
-                    Column(Modifier.padding(16.dp)) {
-                        Text(d.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            listOfNotNull(d.year?.toString(), d.runtime?.let { "${it}m" }, d.rating?.let { "â˜… ${"%.1f".format(it)}" })
-                                .joinToString(" Â· "),
-                            color = MmMuted,
-                            modifier = Modifier.padding(top = 6.dp),
+                }
+                item { Spacer(Modifier.height(32.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesDetailsScreen(
+    app: MediaMashApp,
+    id: String,
+    onOpenSimilar: (String, String) -> Unit,
+) {
+    var details by remember { mutableStateOf<SeriesDetails?>(null) }
+    var seasonData by remember { mutableStateOf<SeasonEpisodesResponse?>(null) }
+    var selectedSeason by remember { mutableIntStateOf(1) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var episodesLoading by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(id) {
+        details = null
+        seasonData = null
+        error = null
+        runCatching { app.container.catalogRepository.seriesDetails(id) }
+            .onSuccess { series ->
+                details = series
+                val seasons = usableSeasons(series.seasons)
+                selectedSeason = seasons.firstOrNull()?.seasonNumber
+                    ?: series.seasons.firstOrNull()?.seasonNumber
+                    ?: 1
+            }
+            .onFailure { error = it.message }
+    }
+
+    LaunchedEffect(id, selectedSeason, details?.id) {
+        if (details == null) return@LaunchedEffect
+        episodesLoading = true
+        runCatching { app.container.catalogRepository.seasonEpisodes(id, selectedSeason) }
+            .onSuccess { seasonData = it }
+            .onFailure { seasonData = null }
+        episodesLoading = false
+    }
+
+    when {
+        details == null && error == null -> CenterLoading()
+        details == null -> CenterMessage(error ?: "Not found")
+        else -> {
+            val d = details!!
+            val seasons = usableSeasons(d.seasons).ifEmpty { d.seasons }
+            val firstEp = seasonData?.episodes?.firstOrNull()
+            LazyColumn(modifier = Modifier.fillMaxSize().background(MmBlack)) {
+                item {
+                    DetailsHero(
+                        title = d.title,
+                        imageUrl = d.backdrop ?: d.poster,
+                        meta = listOfNotNull(
+                            d.year?.toString(),
+                            d.numberOfSeasons.takeIf { it > 0 }?.let { "$it seasons" },
+                            d.rating?.let { "? ${"%.1f".format(it)}" },
+                            d.genres?.take(3)?.joinToString(" ? "),
+                        ).joinToString(" ? "),
+                        description = d.description.orEmpty(),
+                        playLabel = firstEp?.let { "Play S${it.seasonNumber}E${it.episodeNumber}" } ?: "Play",
+                        onPlay = {
+                            val ep = firstEp ?: return@DetailsHero
+                            context.startActivity(
+                                PlayerActivity.episodeIntent(
+                                    context,
+                                    d.id,
+                                    ep.seasonNumber,
+                                    ep.episodeNumber,
+                                    "${d.title} ? S${ep.seasonNumber}E${ep.episodeNumber}",
+                                    ep.streamPath,
+                                    poster = d.poster,
+                                    backdrop = d.backdrop ?: ep.thumbnail,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                item {
+                    Text(
+                        "Episodes",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    if (seasons.isNotEmpty()) {
+                        SeasonSelectorRow(
+                            seasons = seasons,
+                            selected = selectedSeason,
+                            onSelect = { selectedSeason = it },
                         )
-                        Text(d.description.orEmpty(), color = Color.White, modifier = Modifier.padding(top = 12.dp))
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = {
-                                context.startActivity(PlayerActivity.movieIntent(context, d.id, d.title))
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = MmRed),
-                            modifier = Modifier.fillMaxWidth(),
+                    }
+                }
+
+                when {
+                    episodesLoading -> item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Play")
+                            CircularProgressIndicator(color = MmRed, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    seasonData?.episodes.isNullOrEmpty() -> item {
+                        Text(
+                            "No episodes for this season",
+                            color = MmMuted,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    else -> items(seasonData!!.episodes, key = { it.id }) { ep ->
+                        EpisodeRow(ep) {
+                            context.startActivity(
+                                PlayerActivity.episodeIntent(
+                                    context,
+                                    d.id,
+                                    ep.seasonNumber,
+                                    ep.episodeNumber,
+                                    "${d.title} ? S${ep.seasonNumber}E${ep.episodeNumber}",
+                                    ep.streamPath,
+                                    poster = d.poster,
+                                    backdrop = d.backdrop ?: ep.thumbnail,
+                                ),
+                            )
                         }
                     }
                 }
+
+                if (d.recommendations.isNotEmpty()) {
+                    item {
+                        SimilarContentRow(
+                            items = d.recommendations,
+                            onOpen = onOpenSimilar,
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(32.dp)) }
+            }
+        }
+    }
+}
+
+private fun usableSeasons(seasons: List<SeasonSummary>): List<SeasonSummary> =
+    seasons.filter { it.seasonNumber > 0 }.ifEmpty { seasons }
+
+@Composable
+private fun DetailsHero(
+    title: String,
+    imageUrl: String?,
+    meta: String,
+    description: String,
+    playLabel: String,
+    onPlay: () -> Unit,
+) {
+    Column {
+        Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, MmBlack))),
+            )
+        }
+        Column(Modifier.padding(16.dp)) {
+            Text(title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            if (meta.isNotBlank()) {
+                Text(meta, color = MmMuted, modifier = Modifier.padding(top = 6.dp))
+            }
+            if (description.isNotBlank()) {
+                Text(description, color = Color.White, modifier = Modifier.padding(top = 12.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onPlay,
+                colors = ButtonDefaults.buttonColors(containerColor = MmRed),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(playLabel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonSelectorRow(
+    seasons: List<SeasonSummary>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        seasons.forEach { season ->
+            val active = season.seasonNumber == selected
+            val label = season.name.takeIf { it.isNotBlank() && !it.equals("Season ${season.seasonNumber}", true) }
+                ?: "Season ${season.seasonNumber}"
+            Text(
+                text = label,
+                color = if (active) Color.White else MmMuted,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (active) MmRed else MmSurface)
+                    .border(
+                        width = if (active) 0.dp else 1.dp,
+                        color = Color.White.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                    .clickable { onSelect(season.seasonNumber) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(ep: EpisodeSummary, onPlay: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(128.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MmSurface),
+        ) {
+            AsyncImage(
+                model = ep.thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text("E${ep.episodeNumber}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp),
+        ) {
+            Text(
+                ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = listOfNotNull(
+                ep.runtime?.let { "${it}m" },
+                ep.airDate,
+            ).joinToString(" ? ")
+            if (meta.isNotBlank()) {
+                Text(meta, color = MmMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (!ep.description.isNullOrBlank()) {
+                Text(
+                    ep.description,
+                    color = MmMuted,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        Icon(
+            Icons.Default.PlayArrow,
+            contentDescription = "Play",
+            tint = Color.White,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun SimilarContentRow(
+    items: List<MediaSummary>,
+    onOpen: (String, String) -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 20.dp)) {
+        Text(
+            "More like this",
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(items, key = { "${it.type}:${it.id}" }) { item ->
+                PosterCard(item) { onOpen(item.id, item.type) }
             }
         }
     }
@@ -592,6 +1255,82 @@ private fun HeroBanner(hero: MediaSummary?, onPlay: () -> Unit) {
             Text("MediaMash", color = Color.White, modifier = Modifier.align(Alignment.Center), fontSize = 28.sp)
         }
     }
+}
+
+@Composable
+private fun ContinueWatchingCard(
+    item: WatchProgress,
+    onClick: () -> Unit,
+    onOpenDetails: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(140.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MmSurface),
+        ) {
+            AsyncImage(
+                model = item.poster ?: item.backdrop,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(Color.White.copy(alpha = 0.25f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(item.progressFraction.coerceIn(0.02f, 1f))
+                        .height(4.dp)
+                        .background(MmRed),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable(onClick = onOpenDetails)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Text("Info", color = Color.White, fontSize = 10.sp)
+            }
+        }
+        Text(
+            item.title,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        val subtitle = when {
+            item.season != null && item.episode != null ->
+                "S${item.season}E${item.episode} ? ${formatWatchTime(item.positionMs)}"
+            else -> formatWatchTime(item.positionMs)
+        }
+        Text(subtitle, color = MmMuted, fontSize = 11.sp)
+    }
+}
+
+private fun formatWatchTime(ms: Long): String {
+    val totalSec = TimeUnit.MILLISECONDS.toSeconds(ms.coerceAtLeast(0L))
+    val hours = totalSec / 3600
+    val minutes = (totalSec % 3600) / 60
+    val seconds = totalSec % 60
+    return if (hours > 0) String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
 @Composable
@@ -646,3 +1385,20 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedLabelColor = MmMuted,
     cursorColor = MmRed,
 )
+
+private fun friendlyConnectError(error: Throwable, typedUrl: String): String {
+    val detail = error.message.orEmpty()
+    val hint = buildString {
+        append("Could not reach the server")
+        if (typedUrl.isNotBlank()) append(" at ?$typedUrl?")
+        append('.')
+        if (detail.contains("10.0.2.2", ignoreCase = true)) {
+            append(" The app was still using the emulator default ? try again with this build.")
+        }
+        if (!typedUrl.contains("://") && typedUrl.isNotBlank()) {
+            append(" Tip: include http:// (example http://192.168.50.2:3000).")
+        }
+        if (detail.isNotBlank()) append("\n\n").append(detail)
+    }
+    return hint
+}

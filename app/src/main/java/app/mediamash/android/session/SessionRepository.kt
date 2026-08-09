@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "mediamash_session")
 
@@ -39,6 +40,35 @@ data class SessionState(
 
 const val DEFAULT_BASE_URL = "http://10.0.2.2:3000"
 
+/**
+ * Accepts `http://host:port`, `host:port`, or `host` and returns a Retrofit-safe origin
+ * like `http://192.168.50.2:3000`.
+ */
+fun normalizeBaseUrl(raw: String): String {
+    var input = raw.trim()
+    if (input.isBlank()) {
+        throw IllegalArgumentException("Enter a server URL")
+    }
+    // Common paste mistakes
+    input = input.replace('\\', '/').trimEnd('/')
+    if (!input.contains("://")) {
+        input = "http://$input"
+    }
+    val parsed = input.toHttpUrlOrNull()
+        ?: throw IllegalArgumentException(
+            "Invalid server URL. Example: http://192.168.50.2:3000",
+        )
+    if (parsed.host.isBlank()) {
+        throw IllegalArgumentException("Missing host. Example: http://192.168.50.2:3000")
+    }
+    val defaultPort = when (parsed.scheme) {
+        "https" -> 443
+        else -> 80
+    }
+    val portPart = if (parsed.port != defaultPort) ":${parsed.port}" else ""
+    return "${parsed.scheme}://${parsed.host}$portPart"
+}
+
 private val KEY_JSON = stringPreferencesKey("session_json")
 
 class SessionRepository(private val context: Context) {
@@ -60,15 +90,15 @@ class SessionRepository(private val context: Context) {
     }
 
     suspend fun setApiBaseUrl(url: String) = update {
-        it.copy(apiBaseUrl = url.trim().trimEnd('/'), onboarded = true)
+        it.copy(apiBaseUrl = normalizeBaseUrl(url), onboarded = true)
     }
 
-    suspend fun addProfile(name: String) = update { state ->
+    suspend fun addProfile(name: String, color: String? = null) = update { state ->
         val colors = listOf("#e50914", "#46d369", "#3d8bfd", "#f5c518", "#a855f7", "#f97316")
         val profile = UserProfile(
             id = "u_${System.currentTimeMillis().toString(36)}",
             name = name.trim().ifBlank { "Profile" },
-            color = colors[state.users.size % colors.size],
+            color = color ?: colors[state.users.size % colors.size],
             createdAt = System.currentTimeMillis().toString(),
         )
         state.copy(

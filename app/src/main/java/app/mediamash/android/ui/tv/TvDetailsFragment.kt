@@ -11,22 +11,31 @@ import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.ClassPresenterSelector
 import androidx.leanback.widget.DetailsOverviewRow
 import androidx.leanback.widget.FullWidthDetailsOverviewRowPresenter
+import androidx.leanback.widget.HeaderItem
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.ListRowPresenter
+import androidx.leanback.widget.OnItemViewClickedListener
 import androidx.leanback.widget.SparseArrayObjectAdapter
 import androidx.lifecycle.lifecycleScope
 import app.mediamash.android.MediaMashApp
 import app.mediamash.android.R
+import app.mediamash.android.data.EpisodeSummary
 import app.mediamash.android.data.MediaSummary
+import app.mediamash.android.data.SeasonSummary
 import app.mediamash.android.player.PlayerActivity
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 class TvDetailsFragment : DetailsSupportFragment() {
     private lateinit var mediaId: String
     private lateinit var mediaType: String
+    private var seriesTitle: String = ""
+    private var seriesPoster: String? = null
+    private var seriesBackdrop: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,28 +48,33 @@ class TvDetailsFragment : DetailsSupportFragment() {
         val app = requireActivity().application as MediaMashApp
         lifecycleScope.launch {
             try {
-                if (mediaType == "series") {
+                if (mediaType.equals("series", true) || mediaType.equals("tv", true)) {
                     val series = app.container.catalogRepository.seriesDetails(mediaId)
+                    seriesTitle = series.title
+                    seriesPoster = series.poster
+                    seriesBackdrop = series.backdrop
+                    val seasons = series.seasons.filter { it.seasonNumber > 0 }.ifEmpty { series.seasons }
+                    val seasonEpisodes = seasons.take(8).map { season ->
+                        async {
+                            runCatching {
+                                season to app.container.catalogRepository.seasonEpisodes(series.id, season.seasonNumber).episodes
+                            }.getOrNull()
+                        }
+                    }.awaitAll().filterNotNull()
+
+                    val firstEp = seasonEpisodes.firstOrNull()?.second?.firstOrNull()
                     bindOverview(
                         title = series.title,
                         description = series.description.orEmpty(),
                         imageUrl = series.poster ?: series.backdrop,
                         recommendations = series.recommendations,
+                        seasonEpisodes = seasonEpisodes,
                         onPlay = {
-                            Toast.makeText(
-                                requireContext(),
-                                "Open a season episode from phone for now, or play S1E1",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            startActivity(
-                                PlayerActivity.episodeIntent(
-                                    requireContext(),
-                                    series.id,
-                                    1,
-                                    1,
-                                    series.title,
-                                ),
-                            )
+                            if (firstEp != null) {
+                                playEpisode(firstEp)
+                            } else {
+                                Toast.makeText(requireContext(), "No episodes available", Toast.LENGTH_SHORT).show()
+                            }
                         },
                     )
                 } else {
@@ -70,8 +84,9 @@ class TvDetailsFragment : DetailsSupportFragment() {
                         description = movie.description.orEmpty(),
                         imageUrl = movie.poster ?: movie.backdrop,
                         recommendations = movie.recommendations,
+                        seasonEpisodes = emptyList(),
                         onPlay = {
-                            startActivity(PlayerActivity.movieIntent(requireContext(), movie.id, movie.title))
+                            startActivity(PlayerActivity.movieIntent(requireContext(), movie.id, movie.title, movie.poster, movie.backdrop))
                         },
                     )
                 }
@@ -81,11 +96,27 @@ class TvDetailsFragment : DetailsSupportFragment() {
         }
     }
 
+    private fun playEpisode(ep: EpisodeSummary) {
+        startActivity(
+            PlayerActivity.episodeIntent(
+                requireContext(),
+                mediaId,
+                ep.seasonNumber,
+                ep.episodeNumber,
+                "$seriesTitle · S${ep.seasonNumber}E${ep.episodeNumber}",
+                ep.streamPath,
+                seriesPoster,
+                seriesBackdrop,
+            ),
+        )
+    }
+
     private fun bindOverview(
         title: String,
         description: String,
         imageUrl: String?,
         recommendations: List<MediaSummary>,
+        seasonEpisodes: List<Pair<SeasonSummary, List<EpisodeSummary>>>,
         onPlay: () -> Unit,
     ) {
         val detailsPresenter = FullWidthDetailsOverviewRowPresenter(DetailsDescriptionPresenter()).apply {
@@ -108,15 +139,32 @@ class TvDetailsFragment : DetailsSupportFragment() {
         adapter = rowsAdapter
         rowsAdapter.add(row)
 
+        seasonEpisodes.forEachIndexed { index, (season, episodes) ->
+            if (episodes.isEmpty()) return@forEachIndexed
+            val list = ArrayObjectAdapter(EpisodeCardPresenter())
+            episodes.forEach { list.add(it) }
+            val header = season.name.ifBlank { "Season ${season.seasonNumber}" }
+            rowsAdapter.add(ListRow(HeaderItem((index + 10).toLong(), header), list))
+        }
+
         if (recommendations.isNotEmpty()) {
             val list = ArrayObjectAdapter(PosterCardPresenter())
             recommendations.forEach { list.add(it) }
             rowsAdapter.add(
-                androidx.leanback.widget.ListRow(
-                    androidx.leanback.widget.HeaderItem(1, "More like this"),
+                ListRow(
+                    HeaderItem(1, "More like this"),
                     list,
                 ),
             )
+        }
+
+        onItemViewClickedListener = OnItemViewClickedListener { _, item, _, _ ->
+            when (item) {
+                is EpisodeSummary -> playEpisode(item)
+                is MediaSummary -> startActivity(
+                    TvDetailsActivity.intent(requireActivity(), item.id, item.type),
+                )
+            }
         }
 
         lifecycleScope.launch {

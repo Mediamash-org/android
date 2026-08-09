@@ -32,9 +32,11 @@ import app.mediamash.android.MediaMashApp
 import app.mediamash.android.R
 import app.mediamash.android.data.StreamSource
 import app.mediamash.android.data.StreamSubtitle
+import app.mediamash.android.session.WatchProgress
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 
 class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
@@ -72,12 +74,17 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var durationText: TextView
 
     private var scrubbing = false
+    private var progressTick = 0
+    private var mediaPoster: String? = null
+    private var mediaBackdrop: String? = null
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideOsd = Runnable { resizeOsd.visibility = View.GONE }
     private val tickProgress = object : Runnable {
         override fun run() {
             updateTimeline()
+            progressTick++
+            if (progressTick % 20 == 0) saveContinueWatching()
             uiHandler.postDelayed(this, 250)
         }
     }
@@ -95,6 +102,12 @@ class PlayerActivity : AppCompatActivity() {
         val season = intent.getIntExtra(EXTRA_SEASON, 1)
         val episode = intent.getIntExtra(EXTRA_EPISODE, 1)
         val streamPath = intent.getStringExtra(EXTRA_STREAM_PATH)
+        mediaPoster = intent.getStringExtra(EXTRA_POSTER)
+        mediaBackdrop = intent.getStringExtra(EXTRA_BACKDROP)
+        val startAt = intent.getLongExtra(EXTRA_START_POSITION_MS, C.TIME_UNSET)
+        if (startAt != C.TIME_UNSET && startAt > 0L) {
+            resumePositionMs = startAt
+        }
 
         playerView = findViewById(R.id.player_view)
         chrome = findViewById(R.id.chrome)
@@ -225,7 +238,7 @@ class PlayerActivity : AppCompatActivity() {
                 playerView.showController()
                 hideStockTimeline()
                 updateButtonLabels()
-                playCurrentSource(resume = false)
+                playCurrentSource(resume = resumePositionMs != C.TIME_UNSET && resumePositionMs > 0L)
                 uiHandler.post(tickProgress)
             } catch (e: Exception) {
                 Toast.makeText(this@PlayerActivity, e.message ?: "Playback failed", Toast.LENGTH_LONG).show()
@@ -570,17 +583,45 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        saveContinueWatching()
         super.onStop()
         player?.playWhenReady = false
     }
 
     override fun onDestroy() {
+        saveContinueWatching()
         uiHandler.removeCallbacks(hideOsd)
         uiHandler.removeCallbacks(tickProgress)
         player?.release()
         player = null
         trackSelector = null
         super.onDestroy()
+    }
+
+    private fun saveContinueWatching() {
+        val exo = player ?: return
+        val id = intent.getStringExtra(EXTRA_ID).orEmpty()
+        if (id.isBlank()) return
+        val kind = intent.getStringExtra(EXTRA_KIND) ?: KIND_MOVIE
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val position = exo.currentPosition.coerceAtLeast(0L)
+        val duration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        if (position < 15_000L) return
+        val progress = WatchProgress(
+            id = id,
+            type = if (kind == KIND_EPISODE) "series" else "movie",
+            title = title,
+            poster = mediaPoster,
+            backdrop = mediaBackdrop,
+            positionMs = position,
+            durationMs = duration,
+            season = if (kind == KIND_EPISODE) intent.getIntExtra(EXTRA_SEASON, 1) else null,
+            episode = if (kind == KIND_EPISODE) intent.getIntExtra(EXTRA_EPISODE, 1) else null,
+        )
+        val app = application as MediaMashApp
+        lifecycleScope.launch(Dispatchers.IO) {
+            app.container.continueWatchingStore.upsert(progress)
+        }
     }
 
     companion object {
@@ -590,14 +631,27 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_SEASON = "season"
         const val EXTRA_EPISODE = "episode"
         const val EXTRA_STREAM_PATH = "streamPath"
+        const val EXTRA_POSTER = "poster"
+        const val EXTRA_BACKDROP = "backdrop"
+        const val EXTRA_START_POSITION_MS = "startPositionMs"
         const val KIND_MOVIE = "movie"
         const val KIND_EPISODE = "episode"
 
-        fun movieIntent(context: Context, id: String, title: String): Intent =
+        fun movieIntent(
+            context: Context,
+            id: String,
+            title: String,
+            poster: String? = null,
+            backdrop: String? = null,
+            startPositionMs: Long = C.TIME_UNSET,
+        ): Intent =
             Intent(context, PlayerActivity::class.java)
                 .putExtra(EXTRA_KIND, KIND_MOVIE)
                 .putExtra(EXTRA_ID, id)
                 .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_POSTER, poster)
+                .putExtra(EXTRA_BACKDROP, backdrop)
+                .putExtra(EXTRA_START_POSITION_MS, startPositionMs)
 
         fun episodeIntent(
             context: Context,
@@ -606,6 +660,9 @@ class PlayerActivity : AppCompatActivity() {
             episode: Int,
             title: String,
             streamPath: String? = null,
+            poster: String? = null,
+            backdrop: String? = null,
+            startPositionMs: Long = C.TIME_UNSET,
         ): Intent =
             Intent(context, PlayerActivity::class.java)
                 .putExtra(EXTRA_KIND, KIND_EPISODE)
@@ -614,5 +671,8 @@ class PlayerActivity : AppCompatActivity() {
                 .putExtra(EXTRA_EPISODE, episode)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_STREAM_PATH, streamPath)
+                .putExtra(EXTRA_POSTER, poster)
+                .putExtra(EXTRA_BACKDROP, backdrop)
+                .putExtra(EXTRA_START_POSITION_MS, startPositionMs)
     }
 }
