@@ -41,7 +41,10 @@ class AppContainer(context: Context) {
     }
 
     val catalogRepository = CatalogRepository { api() }
-    val sourcesRepository = SourcesRepository { api() }
+    val sourcesRepository = SourcesRepository(
+        apiProvider = { api() },
+        apiBaseUrlProvider = { sessionState.value.apiBaseUrl },
+    )
 
     fun invalidateApi() {
         synchronized(this) {

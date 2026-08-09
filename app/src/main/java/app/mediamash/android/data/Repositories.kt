@@ -20,22 +20,35 @@ class CatalogRepository(private val apiProvider: () -> OmssApi) {
     suspend fun seasonEpisodes(id: String, season: Int) = api.seasonEpisodes(id, season)
 }
 
-class SourcesRepository(private val apiProvider: () -> OmssApi) {
+class SourcesRepository(
+    private val apiProvider: () -> OmssApi,
+    private val apiBaseUrlProvider: () -> String,
+) {
     private val api get() = apiProvider()
+    private val base get() = apiBaseUrlProvider()
 
-    suspend fun movieSources(id: String) = api.movieSources(id)
+    suspend fun movieSources(id: String) =
+        UrlRewriter.rewriteSources(api.movieSources(id), base)
 
     suspend fun episodeSources(id: String, season: Int, episode: Int) =
-        api.episodeSources(id, season, episode)
+        UrlRewriter.rewriteSources(api.episodeSources(id, season, episode), base)
 
     suspend fun sourcesByPath(path: String): SourcesResponse {
         val trimmed = path.trim()
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            api.sourcesByPath(trimmed)
+        val rewrittenPath = UrlRewriter.rewrite(trimmed, base) ?: trimmed
+        val response = if (rewrittenPath.startsWith("http://") || rewrittenPath.startsWith("https://")) {
+            // Absolute URL — Retrofit @Url needs full URL; if it still points at our API
+            // base, prefer relative path so the OkHttp client base applies.
+            val baseTrim = base.trimEnd('/')
+            if (rewrittenPath.startsWith(baseTrim)) {
+                api.sourcesByPath(rewrittenPath.removePrefix(baseTrim).trimStart('/').ifBlank { rewrittenPath })
+            } else {
+                api.sourcesByPath(rewrittenPath)
+            }
         } else {
-            val relative = trimmed.trimStart('/')
-            api.sourcesByPath(relative)
+            api.sourcesByPath(rewrittenPath.trimStart('/'))
         }
+        return UrlRewriter.rewriteSources(response, base)
     }
 
     fun pickBestSource(sources: List<StreamSource>): StreamSource? {
