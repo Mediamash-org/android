@@ -175,10 +175,17 @@ data class ProviderInfo(
 )
 
 @Serializable
+data class SourceAudioTrack(
+    val label: String? = null,
+    val language: String? = null,
+)
+
+@Serializable
 data class StreamSource(
     val url: String,
     val type: String? = null,
     val quality: String? = null,
+    val audioTracks: List<SourceAudioTrack> = emptyList(),
     val provider: ProviderInfo? = null,
 )
 

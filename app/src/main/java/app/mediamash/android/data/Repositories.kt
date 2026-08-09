@@ -1,5 +1,7 @@
 package app.mediamash.android.data
 
+import app.mediamash.android.player.qualityRank
+
 class CatalogRepository(private val apiProvider: () -> OmssApi) {
     private val api get() = apiProvider()
 
@@ -38,17 +40,6 @@ class SourcesRepository(private val apiProvider: () -> OmssApi) {
 
     fun pickBestSource(sources: List<StreamSource>): StreamSource? {
         if (sources.isEmpty()) return null
-        return sources.maxByOrNull { qualityScore(it.quality) }
-    }
-
-    private fun qualityScore(quality: String?): Int {
-        val q = quality?.lowercase().orEmpty()
-        return when {
-            "2160" in q || "4k" in q || "uhd" in q -> 400
-            "1080" in q || "fhd" in q -> 300
-            "720" in q || "hd" in q -> 200
-            "480" in q || "sd" in q -> 100
-            else -> 50
-        }
+        return sources.maxByOrNull { qualityRank(it.quality) }
     }
 }
